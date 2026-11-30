@@ -1,6 +1,7 @@
 package probes
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -33,10 +34,41 @@ func privateNetworks() []netip.Prefix {
 	}
 }
 
-// Egress decides which addresses probes may connect to. The zero value allows
-// everything, which is what a cluster probing its own services needs.
+// Egress decides which addresses probes may connect to and which TLS 1.2
+// cipher suites an HTTP probe offers. The zero value allows everything and
+// offers Go's defaults, which is what a cluster probing its own services needs.
 type Egress struct {
 	Denied []netip.Prefix
+	// CipherSuites replaces Go's TLS 1.2 list, which changes the ClientHello and
+	// with it the client's TLS fingerprint (JA3/JA4). A CDN that blocks a stock
+	// Go fingerprint during an attack then leaves probes alone. Go does not let
+	// TLS 1.3 suites be chosen, so they are always offered.
+	CipherSuites []uint16
+}
+
+// ParseCipherSuites reads a comma-separated list of Go cipher suite names, such
+// as TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256. Only secure suites that TLS 1.2 can
+// negotiate are accepted.
+func ParseCipherSuites(value string) ([]uint16, error) {
+	known := map[string]uint16{}
+	for _, suite := range tls.CipherSuites() {
+		if slices.Contains(suite.SupportedVersions, tls.VersionTLS12) {
+			known[suite.Name] = suite.ID
+		}
+	}
+	var suites []uint16
+	for entry := range strings.SplitSeq(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		id, ok := known[entry]
+		if !ok {
+			return nil, fmt.Errorf("cipher suite %q is not a secure TLS 1.2 suite", entry)
+		}
+		suites = append(suites, id)
+	}
+	return suites, nil
 }
 
 // ParseDeniedNetworks reads a comma-separated list of CIDRs, where `private`

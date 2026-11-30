@@ -35,6 +35,9 @@ spec:
             {{- with .Values.prober.deniedNetworks }}
             - --denied-networks={{ join "," . }}
             {{- end }}
+            {{- with .Values.prober.tlsCipherSuites }}
+            - --tls-cipher-suites={{ join "," . }}
+            {{- end }}
           ports:
             - name: healthz
               containerPort: 8081
