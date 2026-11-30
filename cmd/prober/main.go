@@ -24,29 +24,34 @@ import (
 )
 
 func main() {
-	var natsURL, deniedNetworks string
+	var natsURL, deniedNetworks, cipherSuites string
 	var concurrency int
 	flag.StringVar(&natsURL, "nats-url", "", "NATS server URL (required).")
 	flag.IntVar(&concurrency, "concurrency", prober.DefaultConcurrency, "Probes this replica runs at once.")
 	flag.StringVar(&deniedNetworks, "denied-networks", "", "Comma-separated CIDRs probes may not connect to; `private` adds the private, loopback, link-local and CGNAT ranges. Empty allows everything.")
+	flag.StringVar(&cipherSuites, "tls-cipher-suites", "", "Comma-separated Go names of the TLS 1.2 cipher suites HTTP probes offer, which sets their TLS fingerprint. Empty offers Go's defaults.")
 	flag.Parse()
 
 	ctrl := logr.FromSlogHandler(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	log := ctrl.WithName("prober")
 
-	if err := run(log, natsURL, deniedNetworks, concurrency); err != nil {
+	if err := run(log, natsURL, deniedNetworks, cipherSuites, concurrency); err != nil {
 		log.Error(err, "exiting")
 		os.Exit(1)
 	}
 }
 
-func run(log logr.Logger, natsURL, deniedNetworks string, concurrency int) error {
+func run(log logr.Logger, natsURL, deniedNetworks, cipherSuites string, concurrency int) error {
 	if natsURL == "" {
 		return errors.New("--nats-url is required")
 	}
 	denied, err := probes.ParseDeniedNetworks(deniedNetworks)
 	if err != nil {
 		return fmt.Errorf("--denied-networks: %w", err)
+	}
+	suites, err := probes.ParseCipherSuites(cipherSuites)
+	if err != nil {
+		return fmt.Errorf("--tls-cipher-suites: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -61,7 +66,7 @@ func run(log logr.Logger, natsURL, deniedNetworks string, concurrency int) error
 	healthErr := serveHealth(ctx, log.WithName("health"))
 	workerErr := make(chan error, 1)
 
-	worker := prober.NewWorker(log, bus, bus, concurrency, probes.Egress{Denied: denied})
+	worker := prober.NewWorker(log, bus, bus, concurrency, probes.Egress{Denied: denied, CipherSuites: suites})
 	go func() { workerErr <- worker.Start(ctx) }()
 
 	// Wait for the worker even after a signal: it returns once the jobs it was

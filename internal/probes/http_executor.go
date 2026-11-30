@@ -223,6 +223,7 @@ func (e HTTPExecutor) executeRequest(ctx context.Context, request httpRequest) h
 func (e HTTPExecutor) buildTLSClient(config *results.TLSConfig) (*http.Client, error) {
 	tlsCfg := &tls.Config{
 		InsecureSkipVerify: config.InsecureSkipVerify,
+		CipherSuites:       e.Egress.CipherSuites,
 	}
 	if config.CACert != "" {
 		pool := x509.NewCertPool()
@@ -244,6 +245,9 @@ func (e HTTPExecutor) newTransport() *http.Transport {
 	// network can't be checked. A prober that denies networks connects directly.
 	if len(e.Egress.Denied) > 0 {
 		t.Proxy = nil
+	}
+	if len(e.Egress.CipherSuites) > 0 {
+		t.TLSClientConfig = &tls.Config{CipherSuites: e.Egress.CipherSuites}
 	}
 	return t
 }

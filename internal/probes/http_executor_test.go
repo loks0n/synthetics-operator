@@ -2,12 +2,14 @@ package probes
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -197,6 +199,43 @@ func TestHTTPExecutorTLSInsecureSkipVerify(t *testing.T) {
 
 	if !result.success() {
 		t.Fatalf("expected success with insecureSkipVerify, got %+v", result)
+	}
+}
+
+// The server reads the ClientHello, so this checks the suites the probe
+// actually offered, with and without a per-probe TLS config.
+func TestHTTPExecutorOffersConfiguredCipherSuites(t *testing.T) {
+	suites, err := ParseCipherSuites("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseCipherSuites("TLS_AES_128_GCM_SHA256"); err == nil {
+		t.Fatal("expected a TLS 1.3 suite to be refused")
+	}
+
+	offered := make(chan []uint16, 2)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	server.TLS = &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		offered <- slices.DeleteFunc(slices.Clone(hello.CipherSuites), func(id uint16) bool { return id>>8 == 0x13 })
+		return nil, nil //nolint:nilnil // a nil Config keeps the server's own
+	}}
+	server.StartTLS()
+	defer server.Close()
+
+	executor := HTTPExecutor{Egress: Egress{CipherSuites: suites}}
+	for _, config := range []*syntheticsv1alpha1.TLSConfig{nil, {InsecureSkipVerify: true}} {
+		executor.executeProbe(context.Background(), &syntheticsv1alpha1.HTTPProbe{
+			Spec: syntheticsv1alpha1.HTTPProbeSpec{
+				Request: syntheticsv1alpha1.HTTPRequestSpec{URL: server.URL, Method: http.MethodGet},
+				Timeout: metav1.Duration{Duration: time.Second},
+				TLS:     config,
+			},
+		})
+		if got := <-offered; !slices.Equal(got, suites) {
+			t.Errorf("TLS config %+v: offered TLS 1.2 suites %x, want %x", config, got, suites)
+		}
 	}
 }
 

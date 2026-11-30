@@ -69,6 +69,12 @@ prober:
   # from people who must not reach this network, set `private` plus the
   # cluster's pod and service CIDRs, e.g. [private, 10.96.0.0/12].
   deniedNetworks: []
+  # TLS 1.2 cipher suites HTTP probes offer, by Go name. Any list other than
+  # Go's default gives probes their own TLS fingerprint, so a CDN rule that
+  # blocks stock Go clients during an attack does not block them. Leave empty
+  # for Go's defaults, e.g. [TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+  # TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256].
+  tlsCipherSuites: []
   resources: {}
   # Optional KEDA autoscaling. Requires KEDA installed in the cluster
   # (https://keda.sh) — the chart only renders the ScaledObject.
